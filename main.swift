@@ -1,5 +1,7 @@
 import Cocoa
 import Carbon
+import NotchKit
+import ServiceManagement
 import Vision
 
 let saveDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
@@ -200,7 +202,11 @@ final class Snip: NSObject, NSApplicationDelegate {
         }
     }
 
-    private var recording = false
+    var isRecording: Bool { recording }
+    var onStateChange: (() -> Void)?
+    private var recording = false {
+        didSet { onStateChange?() }
+    }
     @objc func record() {
         guard !recording else { return }
         recording = true
@@ -281,10 +287,87 @@ for (i, (title, sel, key, code)) in items.enumerated() {
 let app = NSApplication.shared
 app.delegate = snip
 app.setActivationPolicy(.accessory)
-let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-let icon = NSImage(contentsOf: Bundle.main.url(forResource: "icon", withExtension: "svg")!)!
-icon.isTemplate = true
-icon.size = NSSize(width: 18, height: 18)
-status.button?.image = icon
-status.menu = menu
+
+if Bundle.main.bundlePath.hasPrefix("/Applications/") {
+    let path = Bundle.main.bundlePath
+    if UserDefaults.standard.string(forKey: "loginAppPath") != path,
+       SMAppService.mainApp.status == .enabled {
+        try? SMAppService.mainApp.unregister()
+    }
+    if SMAppService.mainApp.status != .enabled {
+        try? SMAppService.mainApp.register()
+    }
+    UserDefaults.standard.set(path, forKey: "loginAppPath")
+}
+
+let iconURL = Bundle.main.url(forResource: "icon", withExtension: "svg")
+let iconData = iconURL.flatMap { try? Data(contentsOf: $0) }
+let trayIcon: NSImage = {
+    let image = iconURL.flatMap(NSImage.init(contentsOf:))
+        ?? NSImage(systemSymbolName: "scissors", accessibilityDescription: "snip")
+        ?? NSImage()
+    image.isTemplate = true
+    image.size = NSSize(width: 18, height: 18)
+    return image
+}()
+
+var statusItem: NSStatusItem?
+func setStatusItemVisible(_ visible: Bool) {
+    if visible {
+        guard statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.image = trayIcon
+        item.menu = menu
+        statusItem = item
+    } else if let item = statusItem {
+        NSStatusBar.system.removeStatusItem(item)
+        statusItem = nil
+    }
+}
+
+func snipNotchSnapshot() -> NotchPluginSnapshot {
+    let icon: NotchIcon = iconData.map(NotchIcon.svg) ?? .symbol("crop")
+    return NotchPluginSnapshot(
+        id: "snip",
+        name: "snip",
+        order: 10,
+        icon: icon,
+        indicator: snip.isRecording ? NotchIndicator(tone: .danger) : nil,
+        ambientActivity: snip.isRecording ? NotchActivity(symbol: "record", tone: .danger, pulse: true) : nil,
+        items: [
+            .action(id: "area", title: "Capture Area / Window", shortcut: "⇧⌘4", symbol: "crop"),
+            .action(id: "fullscreen", title: "Capture Fullscreen", shortcut: "⇧⌘3", symbol: "fullscreen"),
+            .action(id: "timed", title: "Capture After 5s", shortcut: "⇧⌘6", symbol: "timer"),
+            .action(id: "record", title: "Record Screen", shortcut: "⇧⌘5", symbol: "record", enabled: !snip.isRecording),
+            .action(id: "ocr", title: "Capture Text (OCR)", shortcut: "⇧⌘2", symbol: "scan-text"),
+            .action(id: "annotate", title: "Annotate Last Screenshot", shortcut: "⇧⌘A", symbol: "pen"),
+            .action(id: "toggleDesktop", title: "Toggle Desktop Icons", shortcut: "⇧⌘D", symbol: "monitor"),
+        ],
+        footerActions: []
+    )
+}
+
+let notchClient = NotchClient()
+notchClient.onMessage = { message in
+    guard case .action(let id) = message else { return }
+    // Brief delay lets the notch collapse cleanly before screencapture grabs the screen.
+    let runAfterCollapse: (@escaping () -> Void) -> Void = { block in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: block)
+    }
+    switch id {
+    case "area": runAfterCollapse { snip.area() }
+    case "fullscreen": runAfterCollapse { snip.fullscreen() }
+    case "timed": runAfterCollapse { snip.timed() }
+    case "record": runAfterCollapse { snip.record() }
+    case "ocr": runAfterCollapse { snip.ocr() }
+    case "annotate": snip.annotate()
+    case "toggleDesktop": snip.toggleDesktop()
+    case "quit": snip.quit()
+    default: break
+    }
+}
+snip.onStateChange = {
+    notchClient.publish(snipNotchSnapshot())
+}
+notchClient.start(initialSnapshot: snipNotchSnapshot())
 app.run()

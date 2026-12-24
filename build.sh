@@ -11,7 +11,8 @@ fi
 VERSION="${VERSION:-$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')}"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O -target arm64-apple-macosx14.0 main.swift -o "$APP/Contents/MacOS/snip"
+swift build -c release
+cp .build/release/snip "$APP/Contents/MacOS/snip"
 cp icon.svg AppIcon.icns "$APP/Contents/Resources/"
 cp -R assets/hugeicons "$APP/Contents/Resources/hugeicons"
 cat > "$APP/Contents/Info.plist" <<PLIST
