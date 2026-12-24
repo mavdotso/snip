@@ -5,28 +5,32 @@ let package = Package(
     name: "snip",
     platforms: [.macOS(.v14)],
     dependencies: [
+        // shortcut: local sibling notch-kit path breaks standalone CI, switch to a git URL once notch-kit has a remote
         .package(path: "../notch-kit")
     ],
     targets: [
-        .executableTarget(
-            name: "snip",
+        .target(
+            name: "SnipCore",
             dependencies: [
                 .product(name: "NotchKit", package: "notch-kit")
             ],
-            path: ".",
-            exclude: [
-                "AppIcon.icns",
-                "LICENSE",
-                "README.md",
-                "assets",
-                "build",
-                "build.sh",
-                "entitlements.plist",
-                "icon.svg",
-                "make-icon.swift",
-                "tests"
+            path: "Sources/SnipCore"
+        ),
+        .executableTarget(
+            name: "snip",
+            dependencies: [
+                "SnipCore",
+                .product(name: "NotchKit", package: "notch-kit")
             ],
-            sources: ["main.swift"]
+            path: "Sources/SnipApp"
+        ),
+        .testTarget(
+            name: "SnipTests",
+            dependencies: [
+                "SnipCore",
+                .product(name: "NotchKit", package: "notch-kit")
+            ],
+            path: "tests/SnipTests"
         )
     ]
 )

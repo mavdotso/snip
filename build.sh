@@ -36,9 +36,14 @@ codesign -f --options runtime --entitlements entitlements.plist -s "${ID:--}" "$
 codesign --verify --deep --strict "$APP"
 echo "built $APP, signed '${ID:-ad-hoc}'"
 if [ "${1:-}" = "--install" ]; then
-    osascript -e 'if application "snip" is running then tell application "snip" to quit'
+    pkill -x snip 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -x snip >/dev/null 2>&1 || break
+        sleep 0.2
+    done
+    rm -rf /Applications/snip.app
     ditto "$APP" /Applications/snip.app
     codesign --verify --deep --strict /Applications/snip.app
-    open /Applications/snip.app
+    open -g /Applications/snip.app
     echo "installed /Applications/snip.app"
 fi

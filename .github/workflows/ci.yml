@@ -10,4 +10,5 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
+      - run: ./tests/run.sh
       - run: ./build.sh
