@@ -77,6 +77,7 @@ final class DragView: NSImageView, NSDraggingSource {
 }
 
 final class Preview: NSPanel {
+    private static let overlaySpace = NotchOverlaySpace(tier: .floatingPreview)
     static var all: [Preview] = []
     let file: String
     let img: NSImage
@@ -112,7 +113,7 @@ final class Preview: NSPanel {
             defer: false
         )
         level = .floating
-        collectionBehavior = .canJoinAllSpaces
+        collectionBehavior = NotchOverlaySpace.fallbackCollectionBehavior
         isReleasedWhenClosed = false
         isMovableByWindowBackground = false
         backgroundColor = .clear
@@ -158,6 +159,7 @@ final class Preview: NSPanel {
         }
         thumb.addSubview(row)
         thumb.addTrackingArea(NSTrackingArea(rect: thumb.bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil))
+        Self.overlaySpace?.pin(self)
         orderFrontRegardless()
         Preview.all.append(self)
         Preview.layout()
