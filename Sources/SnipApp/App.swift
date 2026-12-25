@@ -12,8 +12,14 @@ private func copyToClipboard(_ items: [NSPasteboardWriting]) {
     NSPasteboard.general.writeObjects(items)
 }
 
+private func presentErrorAlert(_ error: Error) {
+    NSApp.activate(ignoringOtherApps: true)
+    NSApp.presentError(error)
+}
+
 private func newDesktopPath(_ ext: String) -> String {
     let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
     f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss.SSS"
     let name = "Screenshot \(f.string(from: Date()))"
     var url = saveDir.appendingPathComponent("\(name).\(ext)")
@@ -88,6 +94,10 @@ final class Preview: NSPanel {
 
     static func layout() {
         guard let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        let maxVisible = max(1, Int((screen.height - 32) / 188))
+        while all.count > maxVisible {
+            all.first?.dismiss()
+        }
         var y = screen.minY + 16
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.35
@@ -115,6 +125,7 @@ final class Preview: NSPanel {
         level = .floating
         collectionBehavior = NotchOverlaySpace.fallbackCollectionBehavior
         isReleasedWhenClosed = false
+        hidesOnDeactivate = false
         isMovableByWindowBackground = false
         backgroundColor = .clear
         isOpaque = false
@@ -124,7 +135,6 @@ final class Preview: NSPanel {
             fileURL: URL(fileURLWithPath: file)
         )
         thumb.image = image
-        thumb.imageScaling = .scaleProportionallyUpOrDown
         thumb.wantsLayer = true
         thumb.layer?.cornerRadius = 8
         thumb.layer?.masksToBounds = true
@@ -198,7 +208,7 @@ final class Preview: NSPanel {
             try FileManager.default.copyItem(atPath: file, toPath: newDesktopPath("png"))
             dismiss()
         } catch {
-            NSApp.presentError(error)
+            presentErrorAlert(error)
         }
     }
 
@@ -217,7 +227,7 @@ final class Preview: NSPanel {
                     if let error {
                         self.isAnnotating = false
                         try? FileManager.default.removeItem(at: editingURL)
-                        NSApp.presentError(error)
+                        presentErrorAlert(error)
                     } else {
                         self.dismiss()
                     }
@@ -225,7 +235,7 @@ final class Preview: NSPanel {
             }
         } catch {
             isAnnotating = false
-            NSApp.presentError(error)
+            presentErrorAlert(error)
         }
     }
 }
@@ -293,8 +303,10 @@ private final class MacSnipCaptureAdapter: SnipCaptureAdapter {
 
     func toggleDesktopIcons() {
         guard let defaults = UserDefaults(suiteName: "com.apple.finder") else { return }
-        let hidden = defaults.object(forKey: "CreateDesktop") as? Bool == false
-        defaults.set(hidden, forKey: "CreateDesktop")
+        let currentlyVisible = defaults.object(forKey: "CreateDesktop") == nil
+            ? true
+            : defaults.bool(forKey: "CreateDesktop")
+        defaults.set(!currentlyVisible, forKey: "CreateDesktop")
         let killall = Process()
         killall.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
         killall.arguments = ["Finder"]
@@ -302,85 +314,98 @@ private final class MacSnipCaptureAdapter: SnipCaptureAdapter {
     }
 
     func presentError(_ error: Error) {
-        NSApp.presentError(error)
+        presentErrorAlert(error)
     }
 }
 
-private final class SnipAppDelegate: NSObject, NSApplicationDelegate {
-    let controller: SnipController
-    var hotKeyRefs: [EventHotKeyRef] = []
+@MainActor
+private final class SnipAppLifecycle: NotchPluginLifecycle {
+    private static let hotKeySignature: OSType = 0x534E4950
+    private let controller: SnipController
+    private var hotKeyRefs: [EventHotKeyRef] = []
+    private var eventHandlerRef: EventHandlerRef?
 
-    init(controller: SnipController) {
-        self.controller = controller
+    init() {
+        let iconData = Bundle.main.url(forResource: "icon", withExtension: "svg").flatMap { try? Data(contentsOf: $0) }
+        let icon: NotchIcon = iconData.map(NotchIcon.svg) ?? .symbol(.crop)
+        self.controller = SnipController(icon: icon, adapter: MacSnipCaptureAdapter())
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
+    func start() {
+        registerHotKeys()
+        controller.start()
+    }
+
+    func stop() {
         controller.stop()
+        if let eventHandlerRef {
+            RemoveEventHandler(eventHandlerRef)
+            self.eventHandlerRef = nil
+        }
         for ref in hotKeyRefs {
             UnregisterEventHotKey(ref)
         }
         hotKeyRefs.removeAll()
         try? FileManager.default.removeItem(at: captureDir)
     }
-}
 
-private let snipHotKeySignature: OSType = 0x534E4950
-let iconData = Bundle.main.url(forResource: "icon", withExtension: "svg").flatMap { try? Data(contentsOf: $0) }
-let icon: NotchIcon = iconData.map(NotchIcon.svg) ?? .symbol("crop")
-let controller = MainActor.assumeIsolated {
-    SnipController(icon: icon, adapter: MacSnipCaptureAdapter())
-}
-private let appDelegate = SnipAppDelegate(controller: controller)
+    private func registerHotKeys() {
+        for (index, command) in SnipCommand.allCases.enumerated() {
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                UInt32(command.keyCode),
+                UInt32(cmdKey | shiftKey),
+                EventHotKeyID(signature: Self.hotKeySignature, id: UInt32(index)),
+                GetApplicationEventTarget(),
+                0,
+                &ref
+            )
+            if status == noErr, let ref {
+                hotKeyRefs.append(ref)
+            }
+        }
 
-for (index, command) in SnipCommand.allCases.enumerated() {
-    var ref: EventHotKeyRef?
-    let status = RegisterEventHotKey(
-        UInt32(command.keyCode),
-        UInt32(cmdKey | shiftKey),
-        EventHotKeyID(signature: snipHotKeySignature, id: UInt32(index)),
-        GetApplicationEventTarget(),
-        0,
-        &ref
-    )
-    if status == noErr, let ref {
-        appDelegate.hotKeyRefs.append(ref)
+        let userData = Unmanaged.passUnretained(self).toOpaque()
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, event, userData in
+                guard let userData else { return noErr }
+                var hk = EventHotKeyID()
+                let status = GetEventParameter(
+                    event,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &hk
+                )
+                guard status == noErr, hk.signature == SnipAppLifecycle.hotKeySignature else { return noErr }
+                let idx = Int(hk.id)
+                guard SnipCommand.allCases.indices.contains(idx) else { return noErr }
+                let cmd = SnipCommand.allCases[idx]
+                let lifecycle = Unmanaged<SnipAppLifecycle>.fromOpaque(userData).takeUnretainedValue()
+                MainActor.assumeIsolated {
+                    lifecycle.controller.execute(cmd, fromNotch: false)
+                }
+                return noErr
+            },
+            1,
+            &eventType,
+            userData,
+            &eventHandlerRef
+        )
     }
 }
 
-InstallEventHandler(
-    GetApplicationEventTarget(),
-    { _, event, _ in
-        var hk = EventHotKeyID()
-        let status = GetEventParameter(
-            event,
-            EventParamName(kEventParamDirectObject),
-            EventParamType(typeEventHotKeyID),
-            nil,
-            MemoryLayout<EventHotKeyID>.size,
-            nil,
-            &hk
-        )
-        guard status == noErr, hk.signature == snipHotKeySignature else { return noErr }
-        let idx = Int(hk.id)
-        if SnipCommand.allCases.indices.contains(idx) {
-            let cmd = SnipCommand.allCases[idx]
-            MainActor.assumeIsolated {
-                controller.execute(cmd, fromNotch: false)
-            }
-        }
-        return noErr
-    },
-    1,
-    [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))],
-    nil,
-    nil
-)
-
-let app = NSApplication.shared
-app.delegate = appDelegate
-app.setActivationPolicy(.accessory)
-NotchLoginItem.ensureRegisteredIfInstalled()
-MainActor.assumeIsolated {
-    controller.start()
+@main
+enum SnipMain {
+    @MainActor
+    static func main() {
+        NotchPluginApp.run { SnipAppLifecycle() }
+    }
 }
-app.run()

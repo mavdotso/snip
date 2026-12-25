@@ -1,6 +1,6 @@
 # snip
 
-A small macOS menu bar screenshot tool. One Swift file, no dependencies.
+A small macOS screenshot and screen recording NotchKit plugin.
 
 Requires macOS 14 or later.
 
@@ -49,7 +49,7 @@ git clone https://github.com/mavdotso/snip.git && cd snip && ./build.sh --instal
 ```
 
 The build signs with the Apple Development certificate in your keychain. You can
-also select a certificate with `SIGNING_IDENTITY`. Installation requires a signing
+also select a certificate with `SIGN_IDENTITY`. Installation requires a signing
 identity so rebuilding preserves the app identity used by Screen Recording
 permission. Run the install with access to your login keychain.
 
@@ -62,15 +62,14 @@ switching from an ad-hoc build to a certificate-signed build.
 
 ```sh
 ./build.sh            # -> build/snip.app
-./tests/run.sh        # native preview and temporary-file checks
-./tests/recording.sh  # recording command and lifecycle checks
-swift make-icon.swift # -> AppIcon.icns, after a change to icon.svg
+./tests/run.sh        # Swift package tests
+swift make-icon.swift # -> Resources/AppIcon.icns, after a change to Resources/icon.svg
 ```
 
-The menu bar icon and the app icon come from `icon.svg`
+The plugin icon and the app icon come from `Resources/icon.svg`
 (Nucleo Micro Bold "select-area", licensed for use in this app).
 Preview controls use [Hugeicons](https://github.com/hugeicons/hugeicons), bundled
-under the [MIT license](assets/hugeicons/LICENSE).
+under the [MIT license](Resources/hugeicons/LICENSE).
 
 ## License
 

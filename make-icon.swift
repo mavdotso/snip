@@ -20,7 +20,7 @@ func squircle(_ r: CGRect, n: Double = 5, steps: Int = 720) -> CGPath {
     return p
 }
 
-let svg = try String(contentsOfFile: "icon.svg", encoding: .utf8).replacingOccurrences(of: "#000", with: "#fff")
+let svg = try String(contentsOfFile: "Resources/icon.svg", encoding: .utf8).replacingOccurrences(of: "#000", with: "#fff")
 let glyph = NSImage(data: svg.data(using: .utf8)!)!
 
 func render() -> NSBitmapImageRep {
@@ -73,6 +73,6 @@ for (px, name) in sizes {
 }
 let p = Process()
 p.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-p.arguments = ["-c", "icns", set.path, "-o", "AppIcon.icns"]
+p.arguments = ["-c", "icns", set.path, "-o", "Resources/AppIcon.icns"]
 try p.run(); p.waitUntilExit()
 exit(p.terminationStatus)

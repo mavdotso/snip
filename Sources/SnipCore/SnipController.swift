@@ -35,15 +35,15 @@ public enum SnipCommand: String, CaseIterable, Sendable {
         }
     }
 
-    public var symbol: String {
+    public var symbol: NotchSymbol {
         switch self {
-        case .area: return "crop"
-        case .fullscreen: return "fullscreen"
-        case .timed: return "timer"
-        case .record: return "record"
-        case .ocr: return "scan-text"
-        case .annotate: return "pen"
-        case .toggleDesktop: return "monitor"
+        case .area: return .crop
+        case .fullscreen: return .fullscreen
+        case .timed: return .timer
+        case .record: return .record
+        case .ocr: return .scanText
+        case .annotate: return .pen
+        case .toggleDesktop: return .monitor
         }
     }
 
@@ -82,7 +82,7 @@ public protocol SnipCaptureAdapter {
 }
 
 @MainActor
-public final class SnipController {
+public final class SnipController: NotchPluginLifecycle {
     public enum Page: Hashable, Sendable {
         case root
     }
@@ -91,6 +91,7 @@ public final class SnipController {
     public private(set) var runtime: NotchPluginRuntime<Page>!
 
     private let adapter: any SnipCaptureAdapter
+    private let supportsSystemAudio: Bool
     private let scheduleDelayed: (@MainActor @escaping () -> Void) -> Void
 
     public init(
@@ -98,13 +99,15 @@ public final class SnipController {
         adapter: any SnipCaptureAdapter,
         transport: any NotchClientTransport = NotchClient(),
         coalescePublishes: Bool = true,
+        supportsSystemAudio: Bool = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27,
         scheduleDelayed: @escaping (@MainActor @escaping () -> Void) -> Void = { block in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.40) {
                 block()
             }
         }
     ) {
         self.adapter = adapter
+        self.supportsSystemAudio = supportsSystemAudio
         self.scheduleDelayed = scheduleDelayed
 
         let descriptor = NotchPluginDescriptor(id: "snip", name: "snip", order: 10, icon: icon)
@@ -178,9 +181,14 @@ public final class SnipController {
         guard !isRecording else { return }
         isRecording = true
         runtime.invalidate()
-        // -J selects the initial UI; -v requests video; -g/-A capture mic + system audio.
+        // -J selects the initial UI; -v requests video; -g captures mic and -A captures system audio (macOS 27+).
         let output = adapter.makeDesktopPath(ext: "mov")
-        adapter.runScreencapture(args: ["-i", "-v", "-J", "video", "-U", "-g", "-A", "-d", output]) { [weak self] _ in
+        var args = ["-i", "-v", "-J", "video", "-U", "-g"]
+        if supportsSystemAudio {
+            args.append("-A")
+        }
+        args.append(contentsOf: ["-d", output])
+        adapter.runScreencapture(args: args) { [weak self] _ in
             guard let self else { return }
             self.isRecording = false
             self.runtime.invalidate()
@@ -208,7 +216,7 @@ public final class SnipController {
         builder.pageID = "root"
         builder.indicator = isRecording ? NotchIndicator(tone: .danger) : nil
         builder.ambientActivity = isRecording
-            ? NotchActivity(symbol: "record", tone: .danger, pulse: true)
+            ? NotchActivity(symbol: .record, tone: .danger, pulse: true)
             : nil
 
         for command in SnipCommand.allCases {
